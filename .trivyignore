@@ -1,0 +1,8 @@
+# CVE-2026-97050 / GO-2026-7038 affects the JSON v2 decoder:
+# https://pkg.go.dev/vuln/GO-2026-7038
+# The Trivy workflow builds both binaries with Go 1.26.12, GOEXPERIMENT
+# unset and no jsonv2 build tag. The affected decoder is not compiled in;
+# Trivy's version-based stdlib finding does not distinguish this code path.
+# Reassess before changing the Go toolchain or enabling jsonv2; remove this
+# exception when it is no longer needed or the applicability changes.
+CVE-2026-97050
