@@ -107,5 +107,9 @@ func (u *volumeUtil) DeleteContents(hostPath, mountPath string) error {
 		}
 	}
 
-	return utilerrors.NewAggregate(errList)
+	if err := utilerrors.NewAggregate(errList); err != nil {
+		return err
+	}
+	// Persist directory entries and deleted inode metadata before recycling.
+	return unix.Syncfs(int(dir.Fd()))
 }
