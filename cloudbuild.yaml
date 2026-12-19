@@ -11,7 +11,8 @@ timeout: 5400s
 options:
   substitution_option: ALLOW_LOOSE
 steps:
-- name: gcr.io/k8s-staging-test-infra/gcb-docker-gcloud:v20260729-0b834bafc6
+- name: registry.k8s.io/releng/gcb-docker-gcloud:v20261022
+  # Keep the custom buildx setup in Makefile instead of the image's default runner.
   entrypoint: hack/release.sh
   env:
   - REGISTRY=gcr.io/${_STAGING_PROJECT}
