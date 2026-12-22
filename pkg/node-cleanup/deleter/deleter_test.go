@@ -55,6 +55,7 @@ var (
 )
 
 func TestDeleter(t *testing.T) {
+	var now = metav1.Now()
 	node := node()
 
 	tests := []struct {
@@ -275,6 +276,14 @@ func TestDeleter(t *testing.T) {
 			},
 		},
 		{
+			name:              "PV with deletion timestamp is skipped",
+			pv:                pvWithDeletionTimestamp(localPV(node, v1.VolumeReleased, v1.PersistentVolumeReclaimDelete), &now),
+			storageClassNames: []string{testStorageClassName},
+			expectedActions:   []core.Action{
+				// Intentionally left empty
+			},
+		},
+		{
 			name:              "local pv whose node affinity has an extra term without the hostname key",
 			pv:                pvWithExtraZoneTerm(localPV(node, v1.VolumeReleased, v1.PersistentVolumeReclaimDelete)),
 			storageClassNames: []string{testStorageClassName},
@@ -402,6 +411,11 @@ func pvWithRemoteSource(pv *v1.PersistentVolume) *v1.PersistentVolume {
 
 func pvWithCustomStorageClass(pv *v1.PersistentVolume) *v1.PersistentVolume {
 	pv.Spec.StorageClassName = alternativeStorageClassName
+	return pv
+}
+
+func pvWithDeletionTimestamp(pv *v1.PersistentVolume, ts *metav1.Time) *v1.PersistentVolume {
+	pv.DeletionTimestamp = ts
 	return pv
 }
 
