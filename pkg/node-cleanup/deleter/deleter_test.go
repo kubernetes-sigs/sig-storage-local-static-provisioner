@@ -73,39 +73,39 @@ func TestDeleter(t *testing.T) {
 	}{
 		{
 			name:              "released local pv with delete reclaim",
-			pv:                localPV(node, v1.VolumeReleased, v1.PersistentVolumeReclaimDelete, testStorageClassName),
+			pv:                localPV(node, v1.VolumeReleased, v1.PersistentVolumeReclaimDelete),
 			storageClassNames: []string{testStorageClassName},
 			expectedActions: []core.Action{
-				deletePVAction(localPV(node, v1.VolumeReleased, v1.PersistentVolumeReclaimDelete, testStorageClassName)),
+				deletePVAction(localPV(node, v1.VolumeReleased, v1.PersistentVolumeReclaimDelete)),
 			},
 		},
 		{
 			name:              "available local pv with delete reclaim",
-			pv:                localPV(node, v1.VolumeAvailable, v1.PersistentVolumeReclaimDelete, testStorageClassName),
+			pv:                localPV(node, v1.VolumeAvailable, v1.PersistentVolumeReclaimDelete),
 			storageClassNames: []string{testStorageClassName},
 			expectedActions: []core.Action{
-				deletePVAction(localPV(node, v1.VolumeAvailable, v1.PersistentVolumeReclaimDelete, testStorageClassName)),
+				deletePVAction(localPV(node, v1.VolumeAvailable, v1.PersistentVolumeReclaimDelete)),
 			},
 		},
 		{
 			name:              "available local pv with recycle reclaim",
-			pv:                localPV(node, v1.VolumeAvailable, v1.PersistentVolumeReclaimRecycle, testStorageClassName),
+			pv:                localPV(node, v1.VolumeAvailable, v1.PersistentVolumeReclaimRecycle),
 			storageClassNames: []string{testStorageClassName},
 			expectedActions: []core.Action{
-				deletePVAction(localPV(node, v1.VolumeAvailable, v1.PersistentVolumeReclaimRecycle, testStorageClassName)),
+				deletePVAction(localPV(node, v1.VolumeAvailable, v1.PersistentVolumeReclaimRecycle)),
 			},
 		},
 		{
 			name:              "available local pv with retain reclaim",
-			pv:                localPV(node, v1.VolumeAvailable, v1.PersistentVolumeReclaimRetain, testStorageClassName),
+			pv:                localPV(node, v1.VolumeAvailable, v1.PersistentVolumeReclaimRetain),
 			storageClassNames: []string{testStorageClassName},
 			expectedActions: []core.Action{
-				deletePVAction(localPV(node, v1.VolumeAvailable, v1.PersistentVolumeReclaimRetain, testStorageClassName)),
+				deletePVAction(localPV(node, v1.VolumeAvailable, v1.PersistentVolumeReclaimRetain)),
 			},
 		},
 		{
 			name:              "local pv has wrong storage class name",
-			pv:                pvWithCustomStorageClass(localPV(node, v1.VolumeAvailable, v1.PersistentVolumeReclaimRetain, testStorageClassName)),
+			pv:                pvWithCustomStorageClass(localPV(node, v1.VolumeAvailable, v1.PersistentVolumeReclaimRetain)),
 			storageClassNames: []string{testStorageClassName},
 			expectedActions:   []core.Action{
 				// Intentionally left empty
@@ -113,7 +113,7 @@ func TestDeleter(t *testing.T) {
 		},
 		{
 			name:              "pv is not a local pv",
-			pv:                pvWithRemoteSource(localPV(node, v1.VolumeAvailable, v1.PersistentVolumeReclaimRetain, testStorageClassName)), // change source to be remote
+			pv:                pvWithRemoteSource(localPV(node, v1.VolumeAvailable, v1.PersistentVolumeReclaimRetain)), // change source to be remote
 			storageClassNames: []string{testStorageClassName},
 			expectedActions:   []core.Action{
 				// Intentionally left empty
@@ -121,7 +121,7 @@ func TestDeleter(t *testing.T) {
 		},
 		{
 			name:              "local pv has affinity to node that still exists",
-			pv:                localPV(node, v1.VolumeAvailable, v1.PersistentVolumeReclaimRetain, testStorageClassName),
+			pv:                localPV(node, v1.VolumeAvailable, v1.PersistentVolumeReclaimRetain),
 			storageClassNames: []string{testStorageClassName},
 			node:              node,
 			expectedActions:   []core.Action{
@@ -130,25 +130,25 @@ func TestDeleter(t *testing.T) {
 		},
 		{
 			name:              "released CSI pv with allowlisted driver and delete reclaim",
-			pv:                pvWithCSIDriver(localPV(node, v1.VolumeReleased, v1.PersistentVolumeReclaimDelete, testStorageClassName), testCSIDriver),
+			pv:                pvWithCSIDriver(localPV(node, v1.VolumeReleased, v1.PersistentVolumeReclaimDelete), testCSIDriver),
 			storageClassNames: []string{testStorageClassName},
 			csiDrivers:        []string{testCSIDriver},
 			expectedActions: []core.Action{
-				deletePVAction(pvWithCSIDriver(localPV(node, v1.VolumeReleased, v1.PersistentVolumeReclaimDelete, testStorageClassName), testCSIDriver)),
+				deletePVAction(pvWithCSIDriver(localPV(node, v1.VolumeReleased, v1.PersistentVolumeReclaimDelete), testCSIDriver)),
 			},
 		},
 		{
 			name:              "available CSI pv with allowlisted driver",
-			pv:                pvWithCSIDriver(localPV(node, v1.VolumeAvailable, v1.PersistentVolumeReclaimDelete, testStorageClassName), testCSIDriver),
+			pv:                pvWithCSIDriver(localPV(node, v1.VolumeAvailable, v1.PersistentVolumeReclaimDelete), testCSIDriver),
 			storageClassNames: []string{testStorageClassName},
 			csiDrivers:        []string{testCSIDriver},
 			expectedActions: []core.Action{
-				deletePVAction(pvWithCSIDriver(localPV(node, v1.VolumeAvailable, v1.PersistentVolumeReclaimDelete, testStorageClassName), testCSIDriver)),
+				deletePVAction(pvWithCSIDriver(localPV(node, v1.VolumeAvailable, v1.PersistentVolumeReclaimDelete), testCSIDriver)),
 			},
 		},
 		{
 			name:              "bound CSI pv with allowlisted driver is never deleted",
-			pv:                pvWithCSIDriver(localPV(node, v1.VolumeBound, v1.PersistentVolumeReclaimDelete, testStorageClassName), testCSIDriver),
+			pv:                pvWithCSIDriver(localPV(node, v1.VolumeBound, v1.PersistentVolumeReclaimDelete), testCSIDriver),
 			storageClassNames: []string{testStorageClassName},
 			csiDrivers:        []string{testCSIDriver},
 			expectedActions:   []core.Action{
@@ -157,7 +157,7 @@ func TestDeleter(t *testing.T) {
 		},
 		{
 			name:              "released CSI pv with retain reclaim is not deleted",
-			pv:                pvWithCSIDriver(localPV(node, v1.VolumeReleased, v1.PersistentVolumeReclaimRetain, testStorageClassName), testCSIDriver),
+			pv:                pvWithCSIDriver(localPV(node, v1.VolumeReleased, v1.PersistentVolumeReclaimRetain), testCSIDriver),
 			storageClassNames: []string{testStorageClassName},
 			csiDrivers:        []string{testCSIDriver},
 			expectedActions:   []core.Action{
@@ -166,7 +166,7 @@ func TestDeleter(t *testing.T) {
 		},
 		{
 			name:              "CSI pv with driver that is not allowlisted",
-			pv:                pvWithCSIDriver(localPV(node, v1.VolumeAvailable, v1.PersistentVolumeReclaimDelete, testStorageClassName), "ebs.csi.aws.com"),
+			pv:                pvWithCSIDriver(localPV(node, v1.VolumeAvailable, v1.PersistentVolumeReclaimDelete), "ebs.csi.aws.com"),
 			storageClassNames: []string{testStorageClassName},
 			csiDrivers:        []string{testCSIDriver},
 			expectedActions:   []core.Action{
@@ -175,7 +175,7 @@ func TestDeleter(t *testing.T) {
 		},
 		{
 			name:              "CSI pv with allowlisted driver but wrong storage class",
-			pv:                pvWithCSIDriver(pvWithCustomStorageClass(localPV(node, v1.VolumeAvailable, v1.PersistentVolumeReclaimDelete, testStorageClassName)), testCSIDriver),
+			pv:                pvWithCSIDriver(pvWithCustomStorageClass(localPV(node, v1.VolumeAvailable, v1.PersistentVolumeReclaimDelete)), testCSIDriver),
 			storageClassNames: []string{testStorageClassName},
 			csiDrivers:        []string{testCSIDriver},
 			expectedActions:   []core.Action{
@@ -184,7 +184,7 @@ func TestDeleter(t *testing.T) {
 		},
 		{
 			name:              "CSI pv with listed storage class but no csi drivers configured",
-			pv:                pvWithCSIDriver(localPV(node, v1.VolumeAvailable, v1.PersistentVolumeReclaimDelete, testStorageClassName), testCSIDriver),
+			pv:                pvWithCSIDriver(localPV(node, v1.VolumeAvailable, v1.PersistentVolumeReclaimDelete), testCSIDriver),
 			storageClassNames: []string{testStorageClassName},
 			expectedActions:   []core.Action{
 				// Intentionally left empty
@@ -192,7 +192,7 @@ func TestDeleter(t *testing.T) {
 		},
 		{
 			name:              "CSI pv with allowlisted driver has affinity to node that still exists",
-			pv:                pvWithCSIDriver(localPV(node, v1.VolumeAvailable, v1.PersistentVolumeReclaimDelete, testStorageClassName), testCSIDriver),
+			pv:                pvWithCSIDriver(localPV(node, v1.VolumeAvailable, v1.PersistentVolumeReclaimDelete), testCSIDriver),
 			storageClassNames: []string{testStorageClassName},
 			csiDrivers:        []string{testCSIDriver},
 			node:              node,
@@ -202,16 +202,16 @@ func TestDeleter(t *testing.T) {
 		},
 		{
 			name:              "released azure pv (no node affinity) whose initial node is deleted",
-			pv:                pvWithAzureNodeRefs(localPV(node, v1.VolumeReleased, v1.PersistentVolumeReclaimDelete, testStorageClassName), node.Name, ""),
+			pv:                pvWithAzureNodeRefs(localPV(node, v1.VolumeReleased, v1.PersistentVolumeReclaimDelete), node.Name, ""),
 			storageClassNames: []string{testStorageClassName},
 			csiDrivers:        []string{azureCSIDriver},
 			expectedActions: []core.Action{
-				deletePVAction(localPV(node, v1.VolumeReleased, v1.PersistentVolumeReclaimDelete, testStorageClassName)),
+				deletePVAction(localPV(node, v1.VolumeReleased, v1.PersistentVolumeReclaimDelete)),
 			},
 		},
 		{
 			name:              "released azure pv whose initial node is deleted but selected-node annotation points to existing node",
-			pv:                pvWithAzureNodeRefs(localPV(node, v1.VolumeReleased, v1.PersistentVolumeReclaimDelete, testStorageClassName), nonExistentNodeName, node.Name),
+			pv:                pvWithAzureNodeRefs(localPV(node, v1.VolumeReleased, v1.PersistentVolumeReclaimDelete), nonExistentNodeName, node.Name),
 			storageClassNames: []string{testStorageClassName},
 			csiDrivers:        []string{azureCSIDriver},
 			node:              node,
@@ -221,7 +221,7 @@ func TestDeleter(t *testing.T) {
 		},
 		{
 			name:              "released azure pv without any node reference",
-			pv:                pvWithAzureNodeRefs(localPV(node, v1.VolumeReleased, v1.PersistentVolumeReclaimDelete, testStorageClassName), "", ""),
+			pv:                pvWithAzureNodeRefs(localPV(node, v1.VolumeReleased, v1.PersistentVolumeReclaimDelete), "", ""),
 			storageClassNames: []string{testStorageClassName},
 			csiDrivers:        []string{azureCSIDriver},
 			expectedActions:   []core.Action{
@@ -230,7 +230,7 @@ func TestDeleter(t *testing.T) {
 		},
 		{
 			name:              "bound azure pv is never deleted",
-			pv:                pvWithAzureNodeRefs(localPV(node, v1.VolumeBound, v1.PersistentVolumeReclaimDelete, testStorageClassName), node.Name, ""),
+			pv:                pvWithAzureNodeRefs(localPV(node, v1.VolumeBound, v1.PersistentVolumeReclaimDelete), node.Name, ""),
 			storageClassNames: []string{testStorageClassName},
 			csiDrivers:        []string{azureCSIDriver},
 			expectedActions:   []core.Action{
@@ -239,7 +239,7 @@ func TestDeleter(t *testing.T) {
 		},
 		{
 			name:              "released azure pv but azure driver not allowlisted",
-			pv:                pvWithAzureNodeRefs(localPV(node, v1.VolumeReleased, v1.PersistentVolumeReclaimDelete, testStorageClassName), node.Name, ""),
+			pv:                pvWithAzureNodeRefs(localPV(node, v1.VolumeReleased, v1.PersistentVolumeReclaimDelete), node.Name, ""),
 			storageClassNames: []string{testStorageClassName},
 			csiDrivers:        []string{testCSIDriver},
 			expectedActions:   []core.Action{
@@ -248,7 +248,7 @@ func TestDeleter(t *testing.T) {
 		},
 		{
 			name:              "custom affinity key: live Node has the label value under a different name",
-			pv:                pvWithCustomAffinity(localPV(node, v1.VolumeReleased, v1.PersistentVolumeReclaimDelete, testStorageClassName), customCSIDriver, customTopologyKey, "n9"),
+			pv:                pvWithCustomAffinity(localPV(node, v1.VolumeReleased, v1.PersistentVolumeReclaimDelete), customCSIDriver, customTopologyKey, "n9"),
 			storageClassNames: []string{testStorageClassName},
 			csiDrivers:        []string{customCSIDriver + "=affinity:" + customTopologyKey},
 			node:              nodeWithLabel("ip-10-0-0-1", customTopologyKey, "n9"),
@@ -258,16 +258,16 @@ func TestDeleter(t *testing.T) {
 		},
 		{
 			name:              "custom affinity key: no Node has the label value",
-			pv:                pvWithCustomAffinity(localPV(node, v1.VolumeReleased, v1.PersistentVolumeReclaimDelete, testStorageClassName), customCSIDriver, customTopologyKey, "n9"),
+			pv:                pvWithCustomAffinity(localPV(node, v1.VolumeReleased, v1.PersistentVolumeReclaimDelete), customCSIDriver, customTopologyKey, "n9"),
 			storageClassNames: []string{testStorageClassName},
 			csiDrivers:        []string{customCSIDriver + "=affinity:" + customTopologyKey},
 			expectedActions: []core.Action{
-				deletePVAction(localPV(node, v1.VolumeReleased, v1.PersistentVolumeReclaimDelete, testStorageClassName)),
+				deletePVAction(localPV(node, v1.VolumeReleased, v1.PersistentVolumeReclaimDelete)),
 			},
 		},
 		{
 			name:              "CSI pv whose node affinity has an extra term without the hostname key",
-			pv:                pvWithExtraZoneTerm(pvWithCSIDriver(localPV(node, v1.VolumeReleased, v1.PersistentVolumeReclaimDelete, testStorageClassName), testCSIDriver)),
+			pv:                pvWithExtraZoneTerm(pvWithCSIDriver(localPV(node, v1.VolumeReleased, v1.PersistentVolumeReclaimDelete), testCSIDriver)),
 			storageClassNames: []string{testStorageClassName},
 			csiDrivers:        []string{testCSIDriver},
 			expectedActions:   []core.Action{
@@ -276,7 +276,7 @@ func TestDeleter(t *testing.T) {
 		},
 		{
 			name:              "local pv whose node affinity has an extra term without the hostname key",
-			pv:                pvWithExtraZoneTerm(localPV(node, v1.VolumeReleased, v1.PersistentVolumeReclaimDelete, testStorageClassName)),
+			pv:                pvWithExtraZoneTerm(localPV(node, v1.VolumeReleased, v1.PersistentVolumeReclaimDelete)),
 			storageClassNames: []string{testStorageClassName},
 			expectedActions:   []core.Action{
 				// Intentionally left empty
@@ -405,7 +405,7 @@ func pvWithCustomStorageClass(pv *v1.PersistentVolume) *v1.PersistentVolume {
 	return pv
 }
 
-func localPV(node *v1.Node, phase v1.PersistentVolumePhase, reclaimPolicy v1.PersistentVolumeReclaimPolicy, storageClassName string) *v1.PersistentVolume {
+func localPV(node *v1.Node, phase v1.PersistentVolumePhase, reclaimPolicy v1.PersistentVolumeReclaimPolicy) *v1.PersistentVolume {
 	return &v1.PersistentVolume{
 		ObjectMeta: metav1.ObjectMeta{
 			Name: testPVName,
