@@ -107,5 +107,10 @@ func (u *volumeUtil) DeleteContents(hostPath, mountPath string) error {
 		}
 	}
 
-	return utilerrors.NewAggregate(errList)
+	if err := utilerrors.NewAggregate(errList); err != nil {
+		return err
+	}
+	// Flush the cleanup to disk so deleted data does not reappear after a crash.
+	// If writeback fails, a later successful retry may not fix the failed cleanup.
+	return unix.Syncfs(int(dir.Fd()))
 }
