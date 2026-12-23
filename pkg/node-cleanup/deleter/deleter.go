@@ -70,9 +70,10 @@ func (d *Deleter) Run(ctx context.Context, discoveryInterval time.Duration) {
 	}
 }
 
-// DeletePVs will scan through PVs and delete those that are
-// local PVs (or CSI PVs of a driver listed in csiDrivers) with a StorageClass listed in storageClassNames
-// and have an affinity to a deleted Node.
+// DeletePVs will scan through PVs and delete those that are local PVs
+// (or CSI PVs of a driver listed in csiDrivers) with a StorageClass listed
+// in storageClassNames and have an affinity to a deleted Node.
+// Any already deleted PVs will be skipped.
 func (d *Deleter) DeletePVs(ctx context.Context) {
 	pvs, err := d.pvLister.List(labels.Everything())
 	if err != nil {
@@ -91,13 +92,22 @@ func (d *Deleter) DeletePVs(ctx context.Context) {
 			continue
 		}
 
+		deletionTimestamp := pv.DeletionTimestamp
 		phase := pv.Status.Phase
 		reclaimPolicy := pv.Spec.PersistentVolumeReclaimPolicy
+		// Skip any PVs that have already been marked for deletion.
+		alreadyDeleted := deletionTimestamp != nil
 		// PV is a stale object since it references a deleted Node.
 		// Therefore it can safely be deleted in the two following cases.
 		isReleasedWithDeleteReclaim := phase == v1.VolumeReleased && reclaimPolicy == v1.PersistentVolumeReclaimDelete
 		isAvailable := phase == v1.VolumeAvailable
-		if isReleasedWithDeleteReclaim || isAvailable {
+		if alreadyDeleted {
+			klog.V(4).Infof(
+				"Skipping deletion of PV that has already been deleted, pv: %s (deleted on: %s)",
+				pv.Name,
+				deletionTimestamp.Format(time.RFC3339))
+			continue
+		} else if isReleasedWithDeleteReclaim || isAvailable {
 			klog.Infof("Attempting to delete PV that has NodeAffinity to deleted Node, pv: %s", pv.Name)
 			if err = d.deletePV(ctx, pv.Name); err != nil {
 				cleanupmetrics.PersistentVolumeDeleteFailedTotal.WithLabelValues(string(phase)).Inc()
