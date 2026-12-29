@@ -53,7 +53,7 @@ const (
 )
 
 var (
-	eventRecorder      = record.NewFakeRecorder(100)
+	eventRecorder      = record.FakeRecorder{}
 	noResyncPeriodFunc = func() time.Duration { return 0 }
 	localSource        = v1.PersistentVolumeSource{Local: &v1.LocalVolumeSource{}}
 	remoteSource       = v1.PersistentVolumeSource{CSI: &v1.CSIPersistentVolumeSource{}}
@@ -404,7 +404,7 @@ func TestCleanupController(t *testing.T) {
 				pvInformer,
 				pvcInformer,
 				nodeInformer,
-				eventRecorder,
+				&eventRecorder,
 				test.storageClassNames,
 				csiDrivers,
 				queueDelay,
