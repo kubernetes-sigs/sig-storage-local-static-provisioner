@@ -17,7 +17,6 @@ limitations under the License.
 package deleter
 
 import (
-	"context"
 	"reflect"
 	"strings"
 	"testing"
@@ -67,7 +66,7 @@ func TestDeleter(t *testing.T) {
 		pv *v1.PersistentVolume
 		// Node object. This will automatically be added to initialObjects.
 		node *v1.Node
-		// Names of StorageClasses that the PV/PVC need to belong to to be cleaned up.
+		// Names of StorageClasses that the PV/PVC need to belong to be cleaned up.
 		storageClassNames []string
 		// Value of the --csi-drivers flag: CSI drivers whose PVs are eligible for cleanup (in addition to local PVs).
 		csiDrivers []string
@@ -314,12 +313,12 @@ func TestDeleter(t *testing.T) {
 			}
 
 			// Create client with initial data
-			client := fake.NewSimpleClientset(test.initialObjects...)
+			client := fake.NewClientset(test.initialObjects...)
 			eventRecorder := record.NewFakeRecorder(eventRecorderBufferSize)
 
-			informers := informers.NewSharedInformerFactory(client, noResyncPeriodFunc())
-			pvInformer := informers.Core().V1().PersistentVolumes()
-			nodeInformer := informers.Core().V1().Nodes()
+			factory := informers.NewSharedInformerFactory(client, noResyncPeriodFunc())
+			pvInformer := factory.Core().V1().PersistentVolumes()
+			nodeInformer := factory.Core().V1().Nodes()
 
 			csiDrivers, err := common.ParseCSIDrivers(test.csiDrivers)
 			if err != nil {
@@ -350,7 +349,7 @@ func TestDeleter(t *testing.T) {
 			}
 
 			// Start test by simulating an event.
-			deleter.DeletePVs(context.TODO())
+			deleter.DeletePVs(t.Context())
 
 			actions := client.Actions()
 			for i, action := range actions {
