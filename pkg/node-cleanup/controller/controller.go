@@ -45,10 +45,10 @@ import (
 type CleanupController struct {
 	client kubernetes.Interface
 
-	// pvQueue is a rate-limited delayed queue. PVs names are added
-	// to this queue when its corresponding Node is deleted. The queue's delay allows to wait
-	// for the Node to come back up before cleaning up resources.
-	pvQueue workqueue.RateLimitingInterface
+	// pvQueue is a rate-limited delayed queue.
+	// PVs names are added to this queue when its corresponding Node is deleted.
+	// The queue's delay allows to wait for the Node to come back up before cleaning up resources.
+	pvQueue workqueue.TypedRateLimitingInterface[string]
 
 	nodeLister       corelisters.NodeLister
 	nodeListerSynced cache.InformerSynced
@@ -94,9 +94,9 @@ func NewCleanupController(
 		storageClassNames: storageClassNames,
 		csiDrivers:        csiDrivers,
 		// Delayed queue with rate limiting
-		pvQueue: workqueue.NewRateLimitingQueueWithConfig(
-			workqueue.DefaultControllerRateLimiter(),
-			workqueue.RateLimitingQueueConfig{
+		pvQueue: workqueue.NewTypedRateLimitingQueueWithConfig[string](
+			workqueue.DefaultTypedControllerRateLimiter[string](),
+			workqueue.TypedRateLimitingQueueConfig[string]{
 				Name: "stalePVQueue",
 			}),
 		nodeLister:               nodeInformer.Lister(),
@@ -160,30 +160,22 @@ func (c *CleanupController) runWorker(ctx context.Context) {
 // processNextWorkItem will read a single work item off the entryQueue and
 // attempt to process it, by calling the syncHandler.
 func (c *CleanupController) processNextWorkItem(ctx context.Context) bool {
-	key, shutdown := c.pvQueue.Get()
+	pvName, shutdown := c.pvQueue.Get()
 	if shutdown {
 		return false
 	}
-	defer c.pvQueue.Done(key)
-
-	pvName, ok := key.(string)
-	if !ok {
-		// Item is invalid so we can forget it.
-		c.pvQueue.Forget(key)
-		klog.Errorf("expected string in workqueue but got %+v", key)
-		return true
-	}
+	defer c.pvQueue.Done(pvName)
 
 	err := c.syncHandler(ctx, pvName)
 	if err != nil {
-		// An error occurred so re-add the item to the queue to work on later (has backoff to avoid
-		// hot-looping).
-		c.pvQueue.AddRateLimited(key)
+		// An error occurred so re-add the item to the queue to work on later
+		// (has backoff to avoid hot-looping).
+		c.pvQueue.AddRateLimited(pvName)
 		klog.Errorf("error syncing %q: %v, requeuing", pvName, err)
 		return true
 	}
 
-	c.pvQueue.Forget(key)
+	c.pvQueue.Forget(pvName)
 	return true
 }
 
