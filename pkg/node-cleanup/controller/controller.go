@@ -135,7 +135,7 @@ func (c *CleanupController) Run(ctx context.Context, workers int) error {
 
 	klog.Infof("Starting workers, count: %d", workers)
 	// Launch workers to process
-	for i := 0; i < workers; i++ {
+	for range workers {
 		go wait.UntilWithContext(ctx, c.runWorker, time.Second)
 	}
 
@@ -247,7 +247,7 @@ func (c *CleanupController) syncHandler(ctx context.Context, pvName string) erro
 	return nil
 }
 
-func (c *CleanupController) nodeDeleted(obj interface{}) {
+func (c *CleanupController) nodeDeleted(_ any) {
 	c.startCleanupTimersIfNeeded()
 }
 
