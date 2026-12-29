@@ -18,14 +18,20 @@ package deleter
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
+	"slices"
 	"time"
 
 	v1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/labels"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/kubernetes"
 	corelisters "k8s.io/client-go/listers/core/v1"
+	"k8s.io/client-go/tools/record"
+	"k8s.io/component-helpers/storage/volume"
 	"k8s.io/klog/v2"
 
 	"sigs.k8s.io/sig-storage-local-static-provisioner/pkg/common"
@@ -35,24 +41,50 @@ import (
 // Deleter handles cleanup of local PVs with an affinity to a deleted Node.
 // Only PVs with a StorageClass listed in the storageClassNames will be considered for cleanup.
 // Besides local PVs, CSI PVs of a driver listed in csiDrivers are considered.
+// For drivers in removeProvisionerFinalizer, it also removes the provisioner
+// deletion protection finalizer from PVs it already deleted,
+// so they do not stay Terminating.
 type Deleter struct {
-	client            kubernetes.Interface
-	pvLister          corelisters.PersistentVolumeLister
-	nodeLister        corelisters.NodeLister
-	storageClassNames []string
-	csiDrivers        common.CSIDrivers
+	client                     kubernetes.Interface
+	pvLister                   corelisters.PersistentVolumeLister
+	nodeLister                 corelisters.NodeLister
+	eventRecorder              record.EventRecorder
+	storageClassNames          []string
+	removeProvisionerFinalizer []string
+	finalizerRemovalDelay      time.Duration
+	csiDrivers                 common.CSIDrivers
+}
+
+type patchOperation struct {
+	Op    string `json:"op"`
+	Path  string `json:"path"`
+	Value string `json:"value,omitempty"`
 }
 
 // NewDeleter creates a Deleter object to handle the deletion of local PVs
 // that have an affinity to a deleted Node and have a StorageClass listed in storageClassNames.
 // CSI PVs are only handled if their driver is listed in csiDrivers.
-func NewDeleter(client kubernetes.Interface, pvLister corelisters.PersistentVolumeLister, nodeLister corelisters.NodeLister, storageClassNames []string, csiDrivers common.CSIDrivers) *Deleter {
+// PVs of drivers in removeProvisionerFinalizer also lose the provisioner deletion protection
+// finalizer once they have been deleted for longer than finalizerRemovalDelay.
+func NewDeleter(
+	client kubernetes.Interface,
+	pvLister corelisters.PersistentVolumeLister,
+	nodeLister corelisters.NodeLister,
+	eventRecorder record.EventRecorder,
+	storageClassNames []string,
+	removeProvisionerFinalizer []string,
+	finalizerRemovalDelay time.Duration,
+	csiDrivers common.CSIDrivers,
+) *Deleter {
 	return &Deleter{
-		client:            client,
-		pvLister:          pvLister,
-		nodeLister:        nodeLister,
-		storageClassNames: storageClassNames,
-		csiDrivers:        csiDrivers,
+		client:                     client,
+		pvLister:                   pvLister,
+		nodeLister:                 nodeLister,
+		eventRecorder:              eventRecorder,
+		storageClassNames:          storageClassNames,
+		removeProvisionerFinalizer: removeProvisionerFinalizer,
+		finalizerRemovalDelay:      finalizerRemovalDelay,
+		csiDrivers:                 csiDrivers,
 	}
 }
 
@@ -102,10 +134,30 @@ func (d *Deleter) DeletePVs(ctx context.Context) {
 		isReleasedWithDeleteReclaim := phase == v1.VolumeReleased && reclaimPolicy == v1.PersistentVolumeReclaimDelete
 		isAvailable := phase == v1.VolumeAvailable
 		if alreadyDeleted {
-			klog.V(4).Infof(
-				"Skipping deletion of PV that has already been deleted, pv: %s (deleted on: %s)",
-				pv.Name,
-				deletionTimestamp.Format(time.RFC3339))
+			isEligibleForFinalizerRemoval := common.IsPVEligibleForFinalizerRemoval(pv, d.removeProvisionerFinalizer, d.csiDrivers)
+			containsFinalizer := slices.Contains(pv.Finalizers, volume.PVDeletionProtectionFinalizer)
+			isTimeToRemoveFinalizer := time.Since(deletionTimestamp.Time) > d.finalizerRemovalDelay
+			if isReleasedWithDeleteReclaim && isEligibleForFinalizerRemoval && containsFinalizer && isTimeToRemoveFinalizer {
+				err := d.removePVFinalizer(ctx, pv, volume.PVDeletionProtectionFinalizer)
+				switch {
+				case errors.IsNotFound(err):
+					klog.Warningf("PV %q no longer exists", pv.Name)
+				case err != nil:
+					klog.Errorf("Failed to remove deletion protection finalizer, pv: %s due to: %v", pv.Name, err)
+					cleanupmetrics.PersistentVolumeFinalizerRemoveFailedTotal.Inc()
+				default:
+					klog.Infof("Removed deletion protection finalizer, pv: %s", pv.Name)
+					d.eventRecorder.Eventf(pv, v1.EventTypeWarning, "ProvisionerFinalizerRemoved",
+						"Removed finalizer %s because Node is gone, driver %s did not delete the volume",
+						volume.PVDeletionProtectionFinalizer, pv.Spec.CSI.Driver)
+					cleanupmetrics.PersistentVolumeFinalizerRemoveTotal.Inc()
+				}
+			} else {
+				klog.V(4).Infof(
+					"Skipping deletion of PV that has already been deleted, pv: %s (deleted on: %s)",
+					pv.Name,
+					deletionTimestamp.Format(time.RFC3339))
+			}
 			continue
 		} else if isReleasedWithDeleteReclaim || isAvailable {
 			klog.Infof("Attempting to delete PV that has NodeAffinity to deleted Node, pv: %s", pv.Name)
@@ -140,6 +192,40 @@ func (d *Deleter) referencesNonExistentNode(localPV *v1.PersistentVolume) bool {
 	}
 
 	return !common.AnyPVNodeExists(d.nodeLister, nodes)
+}
+
+func (d *Deleter) removePVFinalizer(ctx context.Context, pv *v1.PersistentVolume, finalizer string) error {
+	idx := slices.Index(pv.Finalizers, finalizer)
+	if idx == -1 {
+		return nil
+	}
+
+	options := metav1.PatchOptions{}
+	finalizerPath := fmt.Sprintf("/metadata/finalizers/%d", idx)
+	operations := []patchOperation{
+		{
+			Op:    "test",
+			Path:  finalizerPath,
+			Value: finalizer,
+		},
+		{
+			Op:    "test",
+			Path:  "/metadata/resourceVersion",
+			Value: pv.ResourceVersion,
+		},
+		{
+			Op:   "remove",
+			Path: finalizerPath,
+		},
+	}
+
+	payload, err := json.Marshal(operations)
+	if err != nil {
+		return err
+	}
+
+	_, err = d.client.CoreV1().PersistentVolumes().Patch(ctx, pv.Name, types.JSONPatchType, payload, options)
+	return err
 }
 
 func (d *Deleter) deletePV(ctx context.Context, pvName string) error {

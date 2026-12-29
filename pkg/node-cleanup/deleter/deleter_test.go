@@ -19,6 +19,7 @@ package deleter
 import (
 	"context"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -29,11 +30,12 @@ import (
 	"k8s.io/client-go/informers"
 	"k8s.io/client-go/kubernetes/fake"
 	core "k8s.io/client-go/testing"
-
+	"k8s.io/client-go/tools/record"
 	"sigs.k8s.io/sig-storage-local-static-provisioner/pkg/common"
 )
 
 const (
+	eventRecorderBufferSize     = 16
 	nonExistentNodeName         = "testNonExistentNodeName"
 	testNodeName                = "testNodeName"
 	testStorageClassName        = "testStorageClassName"
@@ -48,7 +50,6 @@ const (
 )
 
 var (
-	alwaysReady        = func() bool { return true }
 	noResyncPeriodFunc = func() time.Duration { return 0 }
 	localSource        = v1.PersistentVolumeSource{Local: &v1.LocalVolumeSource{}}
 	remoteSource       = v1.PersistentVolumeSource{CSI: &v1.CSIPersistentVolumeSource{}}
@@ -69,8 +70,11 @@ func TestDeleter(t *testing.T) {
 		// Names of StorageClasses that the PV/PVC need to belong to to be cleaned up.
 		storageClassNames []string
 		// Value of the --csi-drivers flag: CSI drivers whose PVs are eligible for cleanup (in addition to local PVs).
-		csiDrivers      []string
+		csiDrivers []string
+		// Actions that should be performed
 		expectedActions []core.Action
+		// Events that should be emitted
+		expectedEvents []string
 	}{
 		{
 			name:              "released local pv with delete reclaim",
@@ -311,6 +315,7 @@ func TestDeleter(t *testing.T) {
 
 			// Create client with initial data
 			client := fake.NewSimpleClientset(test.initialObjects...)
+			eventRecorder := record.NewFakeRecorder(eventRecorderBufferSize)
 
 			informers := informers.NewSharedInformerFactory(client, noResyncPeriodFunc())
 			pvInformer := informers.Core().V1().PersistentVolumes()
@@ -321,7 +326,15 @@ func TestDeleter(t *testing.T) {
 				t.Fatalf("invalid csiDrivers %v: %v", test.csiDrivers, err)
 			}
 
-			deleter := NewDeleter(client, pvInformer.Lister(), nodeInformer.Lister(), test.storageClassNames, csiDrivers)
+			deleter := NewDeleter(
+				client,
+				pvInformer.Lister(),
+				nodeInformer.Lister(),
+				eventRecorder,
+				test.storageClassNames,
+				make([]string, 0),
+				time.Minute,
+				csiDrivers)
 
 			// Populate the informers with initial objects so the controller can
 			// Get() and List() it.
@@ -356,6 +369,23 @@ func TestDeleter(t *testing.T) {
 				t.Errorf("Test %q: %d additional expected actions", test.name, len(test.expectedActions)-len(actions))
 				for _, a := range test.expectedActions[len(actions):] {
 					t.Logf("additional action: %+v", a)
+				}
+			}
+
+			close(eventRecorder.Events)
+			events := make([]string, 0, len(eventRecorder.Events))
+			for event := range eventRecorder.Events {
+				events = append(events, event)
+			}
+			if len(test.expectedEvents) != len(events) {
+				t.Errorf("Test %q: expected %d events, got %d", test.name, len(test.expectedEvents), len(events))
+			} else {
+				for i := range len(events) {
+					actual := events[i]
+					expected := test.expectedEvents[i]
+					if !strings.HasPrefix(actual, expected) {
+						t.Errorf("Test %q: expected event %q, got event %q", test.name, expected, actual)
+					}
 				}
 			}
 		})

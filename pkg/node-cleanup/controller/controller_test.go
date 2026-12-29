@@ -30,6 +30,7 @@ import (
 	"k8s.io/client-go/informers"
 	"k8s.io/client-go/kubernetes/fake"
 	core "k8s.io/client-go/testing"
+	"k8s.io/client-go/tools/record"
 	"k8s.io/klog/v2"
 
 	"sigs.k8s.io/sig-storage-local-static-provisioner/pkg/common"
@@ -53,12 +54,10 @@ const (
 )
 
 var (
-	alwaysReady        = func() bool { return true }
+	eventRecorder      = record.NewFakeRecorder(100)
 	noResyncPeriodFunc = func() time.Duration { return 0 }
 	localSource        = v1.PersistentVolumeSource{Local: &v1.LocalVolumeSource{}}
-	remoteSource       = v1.PersistentVolumeSource{
-		CSI: &v1.CSIPersistentVolumeSource{},
-	}
+	remoteSource       = v1.PersistentVolumeSource{CSI: &v1.CSIPersistentVolumeSource{}}
 )
 
 func TestCleanupController(t *testing.T) {
@@ -401,7 +400,16 @@ func TestCleanupController(t *testing.T) {
 				t.Fatalf("invalid csiDrivers %v: %v", test.csiDrivers, err)
 			}
 
-			ctrl := NewCleanupController(client, pvInformer, pvcInformer, nodeInformer, test.storageClassNames, csiDrivers, queueDelay, time.Duration(0))
+			ctrl := NewCleanupController(
+				client,
+				pvInformer,
+				pvcInformer,
+				nodeInformer,
+				eventRecorder,
+				test.storageClassNames,
+				csiDrivers,
+				queueDelay,
+				time.Duration(0))
 
 			// Populate the informers with initial objects so the controller can
 			// Get() and List() it.

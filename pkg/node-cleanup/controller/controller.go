@@ -29,8 +29,6 @@ import (
 	"k8s.io/apimachinery/pkg/util/wait"
 	coreinformers "k8s.io/client-go/informers/core/v1"
 	"k8s.io/client-go/kubernetes"
-	"k8s.io/client-go/kubernetes/scheme"
-	corev1 "k8s.io/client-go/kubernetes/typed/core/v1"
 	corelisters "k8s.io/client-go/listers/core/v1"
 	"k8s.io/client-go/tools/cache"
 	"k8s.io/client-go/tools/record"
@@ -62,7 +60,6 @@ type CleanupController struct {
 	pvcListerSynced cache.InformerSynced
 
 	eventRecorder record.EventRecorder
-	broadcaster   record.EventBroadcaster
 
 	// storageClassNames is the list StorageClasses that PVs and PVCs
 	// can belong to in order to be eligible for cleanup
@@ -80,12 +77,18 @@ type CleanupController struct {
 	stalePVDiscoveryInterval time.Duration
 }
 
-// NewCleanupController creates a CleanupController that handles the
-// deletion of stale PVCs.
-func NewCleanupController(client kubernetes.Interface, pvInformer coreinformers.PersistentVolumeInformer, pvcInformer coreinformers.PersistentVolumeClaimInformer, nodeInformer coreinformers.NodeInformer, storageClassNames []string, csiDrivers common.CSIDrivers, pvcDeletionDelay time.Duration, stalePVDiscoveryInterval time.Duration) *CleanupController {
-	broadcaster := record.NewBroadcaster()
-	eventRecorder := broadcaster.NewRecorder(scheme.Scheme, v1.EventSource{Component: fmt.Sprintf("cleanup-controller")})
-
+// NewCleanupController creates a CleanupController that handles the deletion of stale PVCs.
+func NewCleanupController(
+	client kubernetes.Interface,
+	pvInformer coreinformers.PersistentVolumeInformer,
+	pvcInformer coreinformers.PersistentVolumeClaimInformer,
+	nodeInformer coreinformers.NodeInformer,
+	eventRecorder record.EventRecorder,
+	storageClassNames []string,
+	csiDrivers common.CSIDrivers,
+	pvcDeletionDelay time.Duration,
+	stalePVDiscoveryInterval time.Duration,
+) *CleanupController {
 	controller := &CleanupController{
 		client:            client,
 		storageClassNames: storageClassNames,
@@ -103,7 +106,6 @@ func NewCleanupController(client kubernetes.Interface, pvInformer coreinformers.
 		pvcLister:                pvcInformer.Lister(),
 		pvcListerSynced:          pvcInformer.Informer().HasSynced,
 		eventRecorder:            eventRecorder,
-		broadcaster:              broadcaster,
 		pvcDeletionDelay:         pvcDeletionDelay,
 		stalePVDiscoveryInterval: stalePVDiscoveryInterval,
 	}
@@ -125,10 +127,6 @@ func (c *CleanupController) Run(ctx context.Context, workers int) error {
 	defer c.pvQueue.ShutDown()
 
 	klog.Info("Starting to Run CleanupController")
-
-	c.broadcaster.StartRecordingToSink(&corev1.EventSinkImpl{Interface: c.client.CoreV1().Events(v1.NamespaceAll)})
-	defer c.broadcaster.Shutdown()
-
 	klog.Info("Waiting for informer caches to sync")
 	// Wait for the caches to be synced before starting workers
 	if ok := cache.WaitForCacheSync(ctx.Done(), c.nodeListerSynced, c.pvListerSynced, c.pvcListerSynced); !ok {
