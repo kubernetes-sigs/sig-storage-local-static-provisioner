@@ -1,8 +1,9 @@
 {{- if .Values.rbac.create }}
 ---
-# The controller watches PVs, PVCs and Nodes, deletes the PVs and PVCs of deleted
-# Nodes, and emits an event before deleting a PVC. The event recorder patches an
-# event that repeats instead of creating a new one.
+{{- /* The controller watches PVs, PVCs and Nodes, deletes the PVs and PVCs of deleted Nodes,
+and emits an event before deleting a PVC. The event recorder patches an event that repeats
+instead of creating a new one. With finalizer removal enabled, it also patches PVs to remove
+their provisioner finalizer. */}}
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
@@ -10,15 +11,20 @@ metadata:
   labels:
     {{- include "node-cleanup.labels" . | nindent 4 }}
 rules:
-- apiGroups: [""]
-  resources: ["persistentvolumes", "persistentvolumeclaims"]
-  verbs: ["get", "list", "watch", "delete"]
-- apiGroups: [""]
-  resources: ["nodes"]
-  verbs: ["get", "list", "watch"]
-- apiGroups: [""]
-  resources: ["events"]
-  verbs: ["create", "patch"]
+  - apiGroups: [""]
+    resources: ["persistentvolumes", "persistentvolumeclaims"]
+    verbs: ["get", "list", "watch", "delete"]
+{{- if .Values.removeProvisionerFinalizer }}
+  - apiGroups: [""]
+    resources: ["persistentvolumes"]
+    verbs: ["patch"]
+{{- end }}
+  - apiGroups: [""]
+    resources: ["nodes"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: [""]
+    resources: ["events"]
+    verbs: ["create", "patch"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding
@@ -27,9 +33,9 @@ metadata:
   labels:
     {{- include "node-cleanup.labels" . | nindent 4 }}
 subjects:
-- kind: ServiceAccount
-  name: {{ template "node-cleanup.serviceAccountName" . }}
-  namespace: {{ .Release.Namespace }}
+  - kind: ServiceAccount
+    name: {{ template "node-cleanup.serviceAccountName" . }}
+    namespace: {{ .Release.Namespace }}
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: ClusterRole
