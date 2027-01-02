@@ -17,8 +17,10 @@ limitations under the License.
 package deleter
 
 import (
-	"context"
+	"errors"
+	"fmt"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -26,18 +28,23 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/informers"
 	"k8s.io/client-go/kubernetes/fake"
 	core "k8s.io/client-go/testing"
-
+	"k8s.io/client-go/tools/record"
+	"k8s.io/component-helpers/storage/volume"
 	"sigs.k8s.io/sig-storage-local-static-provisioner/pkg/common"
 )
 
 const (
-	nonExistentNodeName         = "testNonExistentNodeName"
+	eventRecorderBufferSize     = 16
+	finalizerRemovalDelay       = time.Minute
 	testNodeName                = "testNodeName"
 	testStorageClassName        = "testStorageClassName"
 	testPVName                  = "testPVName"
+	testResourceVersion         = "123456"
+	nonExistentNodeName         = "testNonExistentNodeName"
 	alternativeStorageClassName = "alternativeStorageClassName"
 	testCSIDriver               = "lis.csi.aws.com"
 	azureCSIDriver              = "localdisk.csi.acstor.io"
@@ -45,10 +52,12 @@ const (
 	customTopologyKey           = "topology.example.com/node"
 	azureSelectedNodeAnnotation = "localdisk.csi.acstor.io/selected-node"
 	azureInitialNodeAttribute   = "localdisk.csi.acstor.io/selected-initial-node"
+	pvProtectionFinalizer       = "kubernetes.io/pv-protection"
+	provisionerFinalizer        = volume.PVDeletionProtectionFinalizer
 )
 
 var (
-	alwaysReady        = func() bool { return true }
+	errSimulated       = errors.New("test error")
 	noResyncPeriodFunc = func() time.Duration { return 0 }
 	localSource        = v1.PersistentVolumeSource{Local: &v1.LocalVolumeSource{}}
 	remoteSource       = v1.PersistentVolumeSource{CSI: &v1.CSIPersistentVolumeSource{}}
@@ -56,6 +65,7 @@ var (
 
 func TestDeleter(t *testing.T) {
 	var now = metav1.Now()
+	var before = metav1.NewTime(now.Add(-2 * finalizerRemovalDelay))
 	node := node()
 
 	tests := []struct {
@@ -66,11 +76,18 @@ func TestDeleter(t *testing.T) {
 		pv *v1.PersistentVolume
 		// Node object. This will automatically be added to initialObjects.
 		node *v1.Node
-		// Names of StorageClasses that the PV/PVC need to belong to to be cleaned up.
+		// Names of StorageClasses that the PV/PVC need to belong to be cleaned up.
 		storageClassNames []string
 		// Value of the --csi-drivers flag: CSI drivers whose PVs are eligible for cleanup (in addition to local PVs).
-		csiDrivers      []string
+		csiDrivers []string
+		// Value of the --remove-provisioner-finalizer flag.
+		removeProvisionerFinalizer []string
+		// Actions that should be performed
 		expectedActions []core.Action
+		// Events that should be emitted
+		expectedEvents []string
+		// API error returned during patch operations
+		patchError error
 	}{
 		{
 			name:              "released local pv with delete reclaim",
@@ -284,6 +301,89 @@ func TestDeleter(t *testing.T) {
 			},
 		},
 		{
+			name:                       "deleted CSI pv past the delay loses its provisioner finalizer",
+			pv:                         deletedCSIPV(node, v1.VolumeReleased, v1.PersistentVolumeReclaimDelete, &before, provisionerFinalizer),
+			storageClassNames:          []string{testStorageClassName},
+			csiDrivers:                 []string{testCSIDriver},
+			removeProvisionerFinalizer: []string{testCSIDriver},
+			expectedActions: []core.Action{
+				removeFinalizerAction(0),
+			},
+			expectedEvents: []string{"Warning ProvisionerFinalizerRemoved"},
+		},
+		{
+			name:                       "provisioner finalizer is removed at its index",
+			pv:                         deletedCSIPV(node, v1.VolumeReleased, v1.PersistentVolumeReclaimDelete, &before, pvProtectionFinalizer, provisionerFinalizer),
+			storageClassNames:          []string{testStorageClassName},
+			csiDrivers:                 []string{testCSIDriver},
+			removeProvisionerFinalizer: []string{testCSIDriver},
+			expectedActions: []core.Action{
+				removeFinalizerAction(1),
+			},
+			expectedEvents: []string{"Warning ProvisionerFinalizerRemoved"},
+		},
+		{
+			name:                       "deleted CSI pv within the delay keeps its finalizer",
+			pv:                         deletedCSIPV(node, v1.VolumeReleased, v1.PersistentVolumeReclaimDelete, &now, provisionerFinalizer),
+			storageClassNames:          []string{testStorageClassName},
+			csiDrivers:                 []string{testCSIDriver},
+			removeProvisionerFinalizer: []string{testCSIDriver},
+			expectedActions:            []core.Action{
+				// Intentionally left empty
+			},
+		},
+		{
+			name:              "deleted CSI pv of a driver without finalizer removal keeps its finalizer",
+			pv:                deletedCSIPV(node, v1.VolumeReleased, v1.PersistentVolumeReclaimDelete, &before, provisionerFinalizer),
+			storageClassNames: []string{testStorageClassName},
+			csiDrivers:        []string{testCSIDriver},
+			expectedActions:   []core.Action{
+				// Intentionally left empty
+			},
+		},
+		{
+			name:                       "deleted CSI pv whose node still exists keeps its finalizer",
+			pv:                         deletedCSIPV(node, v1.VolumeReleased, v1.PersistentVolumeReclaimDelete, &before, provisionerFinalizer),
+			node:                       node,
+			storageClassNames:          []string{testStorageClassName},
+			csiDrivers:                 []string{testCSIDriver},
+			removeProvisionerFinalizer: []string{testCSIDriver},
+			expectedActions:            []core.Action{
+				// Intentionally left empty
+			},
+		},
+		{
+			name:                       "deleted bound CSI pv keeps its finalizer",
+			pv:                         deletedCSIPV(node, v1.VolumeBound, v1.PersistentVolumeReclaimDelete, &before, provisionerFinalizer),
+			storageClassNames:          []string{testStorageClassName},
+			csiDrivers:                 []string{testCSIDriver},
+			removeProvisionerFinalizer: []string{testCSIDriver},
+			expectedActions:            []core.Action{
+				// Intentionally left empty
+			},
+		},
+		{
+			name:                       "deleted CSI pv without the provisioner finalizer is not patched",
+			pv:                         deletedCSIPV(node, v1.VolumeReleased, v1.PersistentVolumeReclaimDelete, &before, pvProtectionFinalizer),
+			storageClassNames:          []string{testStorageClassName},
+			csiDrivers:                 []string{testCSIDriver},
+			removeProvisionerFinalizer: []string{testCSIDriver},
+			expectedActions:            []core.Action{
+				// Intentionally left empty
+			},
+		},
+		{
+			name:                       "failed finalizer removal emits no event",
+			pv:                         deletedCSIPV(node, v1.VolumeReleased, v1.PersistentVolumeReclaimDelete, &before, provisionerFinalizer),
+			storageClassNames:          []string{testStorageClassName},
+			csiDrivers:                 []string{testCSIDriver},
+			removeProvisionerFinalizer: []string{testCSIDriver},
+			patchError:                 errSimulated,
+			expectedActions: []core.Action{
+				removeFinalizerAction(0),
+			},
+		},
+		{
 			name:              "local pv whose node affinity has an extra term without the hostname key",
 			pv:                pvWithExtraZoneTerm(localPV(node, v1.VolumeReleased, v1.PersistentVolumeReclaimDelete)),
 			storageClassNames: []string{testStorageClassName},
@@ -310,18 +410,32 @@ func TestDeleter(t *testing.T) {
 			}
 
 			// Create client with initial data
-			client := fake.NewSimpleClientset(test.initialObjects...)
+			client := fake.NewClientset(test.initialObjects...)
+			if test.patchError != nil {
+				client.PrependReactor("patch", "persistentvolumes", func(core.Action) (bool, runtime.Object, error) {
+					return true, nil, test.patchError
+				})
+			}
+			eventRecorder := record.NewFakeRecorder(eventRecorderBufferSize)
 
-			informers := informers.NewSharedInformerFactory(client, noResyncPeriodFunc())
-			pvInformer := informers.Core().V1().PersistentVolumes()
-			nodeInformer := informers.Core().V1().Nodes()
+			factory := informers.NewSharedInformerFactory(client, noResyncPeriodFunc())
+			pvInformer := factory.Core().V1().PersistentVolumes()
+			nodeInformer := factory.Core().V1().Nodes()
 
 			csiDrivers, err := common.ParseCSIDrivers(test.csiDrivers)
 			if err != nil {
 				t.Fatalf("invalid csiDrivers %v: %v", test.csiDrivers, err)
 			}
 
-			deleter := NewDeleter(client, pvInformer.Lister(), nodeInformer.Lister(), test.storageClassNames, csiDrivers)
+			deleter := NewDeleter(
+				client,
+				pvInformer.Lister(),
+				nodeInformer.Lister(),
+				eventRecorder,
+				test.storageClassNames,
+				test.removeProvisionerFinalizer,
+				finalizerRemovalDelay,
+				csiDrivers)
 
 			// Populate the informers with initial objects so the controller can
 			// Get() and List() it.
@@ -337,7 +451,7 @@ func TestDeleter(t *testing.T) {
 			}
 
 			// Start test by simulating an event.
-			deleter.DeletePVs(context.TODO())
+			deleter.DeletePVs(t.Context())
 
 			actions := client.Actions()
 			for i, action := range actions {
@@ -356,6 +470,23 @@ func TestDeleter(t *testing.T) {
 				t.Errorf("Test %q: %d additional expected actions", test.name, len(test.expectedActions)-len(actions))
 				for _, a := range test.expectedActions[len(actions):] {
 					t.Logf("additional action: %+v", a)
+				}
+			}
+
+			close(eventRecorder.Events)
+			events := make([]string, 0, len(eventRecorder.Events))
+			for event := range eventRecorder.Events {
+				events = append(events, event)
+			}
+			if len(test.expectedEvents) != len(events) {
+				t.Errorf("Test %q: expected %d events, got %d", test.name, len(test.expectedEvents), len(events))
+			} else {
+				for i := range len(events) {
+					actual := events[i]
+					expected := test.expectedEvents[i]
+					if !strings.HasPrefix(actual, expected) {
+						t.Errorf("Test %q: expected event %q, got event %q", test.name, expected, actual)
+					}
 				}
 			}
 		})
@@ -419,10 +550,16 @@ func pvWithDeletionTimestamp(pv *v1.PersistentVolume, ts *metav1.Time) *v1.Persi
 	return pv
 }
 
+func pvWithFinalizers(pv *v1.PersistentVolume, finalizers ...string) *v1.PersistentVolume {
+	pv.Finalizers = finalizers
+	return pv
+}
+
 func localPV(node *v1.Node, phase v1.PersistentVolumePhase, reclaimPolicy v1.PersistentVolumeReclaimPolicy) *v1.PersistentVolume {
 	return &v1.PersistentVolume{
 		ObjectMeta: metav1.ObjectMeta{
-			Name: testPVName,
+			Name:            testPVName,
+			ResourceVersion: testResourceVersion,
 		},
 		Spec: v1.PersistentVolumeSpec{
 			PersistentVolumeSource: localSource,
@@ -450,6 +587,25 @@ func localPV(node *v1.Node, phase v1.PersistentVolumePhase, reclaimPolicy v1.Per
 	}
 }
 
+func deletedCSIPV(
+	node *v1.Node,
+	phase v1.PersistentVolumePhase,
+	reclaimPolicy v1.PersistentVolumeReclaimPolicy,
+	ts *metav1.Time,
+	finalizers ...string,
+) *v1.PersistentVolume {
+	return pvWithFinalizers(
+		pvWithDeletionTimestamp(
+			pvWithCSIDriver(
+				localPV(node, phase, reclaimPolicy),
+				testCSIDriver,
+			),
+			ts,
+		),
+		finalizers...,
+	)
+}
+
 func node() *v1.Node {
 	return &v1.Node{
 		ObjectMeta: metav1.ObjectMeta{
@@ -460,4 +616,9 @@ func node() *v1.Node {
 
 func deletePVAction(pv *v1.PersistentVolume) core.DeleteActionImpl {
 	return core.NewDeleteAction(schema.GroupVersionResource{Version: "v1", Resource: "persistentvolumes"}, pv.Namespace, pv.Name)
+}
+
+func removeFinalizerAction(idx int) core.PatchActionImpl {
+	patch := fmt.Sprintf(`[{"op":"test","path":"/metadata/finalizers/%[1]d","value":%[2]q},{"op":"test","path":"/metadata/resourceVersion","value":%[3]q},{"op":"remove","path":"/metadata/finalizers/%[1]d"}]`, idx, provisionerFinalizer, testResourceVersion)
+	return core.NewRootPatchAction(schema.GroupVersionResource{Version: "v1", Resource: "persistentvolumes"}, testPVName, types.JSONPatchType, []byte(patch))
 }

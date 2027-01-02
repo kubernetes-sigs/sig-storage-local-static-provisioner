@@ -147,6 +147,23 @@ func parseNodeRef(raw string) (NodeRef, error) {
 	}
 }
 
+// IsPVEligibleForFinalizerRemoval checks that a PV is a CSI PV whose driver is
+// listed both in the passed in CSI drivers and in removeProvisionerFinalizer.
+// It does not check the PV's phase, deletion or Node.
+func IsPVEligibleForFinalizerRemoval(
+	pv *v1.PersistentVolume,
+	removeProvisionerFinalizer []string,
+	csiDrivers CSIDrivers,
+) bool {
+	if pv == nil || pv.Spec.CSI == nil || pv.Spec.CSI.Driver == "" {
+		return false
+	}
+	if _, found := csiDrivers[pv.Spec.CSI.Driver]; !found {
+		return false
+	}
+	return slices.Contains(removeProvisionerFinalizer, pv.Spec.CSI.Driver)
+}
+
 // IsPVEligibleForNodeCleanup checks that a PV belongs to any of the passed in
 // StorageClasses and is either a local PV, or a CSI PV provisioned by one of
 // the passed in CSI drivers.

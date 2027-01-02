@@ -46,6 +46,22 @@ var (
 		},
 		[]string{"phase"},
 	)
+	// PersistentVolumeFinalizerRemoveTotal is used to collect accumulated count of provisioner finalizers removed from deleted persistent volumes.
+	PersistentVolumeFinalizerRemoveTotal = prometheus.NewCounter(
+		prometheus.CounterOpts{
+			Subsystem: LocalVolumeNodeCleanupSubsystem,
+			Name:      "persistentvolume_finalizer_remove_total",
+			Help:      "Total number of external-provisioner.volume.kubernetes.io/finalizer finalizers removed from deleted persistent volumes.",
+		},
+	)
+	// PersistentVolumeFinalizerRemoveFailedTotal is used to collect accumulated count of provisioner finalizer removal failed attempts.
+	PersistentVolumeFinalizerRemoveFailedTotal = prometheus.NewCounter(
+		prometheus.CounterOpts{
+			Subsystem: LocalVolumeNodeCleanupSubsystem,
+			Name:      "persistentvolume_finalizer_remove_failed_total",
+			Help:      "Total number of external-provisioner.volume.kubernetes.io/finalizer finalizer removal failed attempts.",
+		},
+	)
 	// PersistentVolumeClaimDeleteTotal is used to collect accumulated count of persistent volume claims deleted.
 	PersistentVolumeClaimDeleteTotal = prometheus.NewCounter(
 		prometheus.CounterOpts{

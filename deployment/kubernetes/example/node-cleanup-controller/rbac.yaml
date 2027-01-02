@@ -18,6 +18,10 @@ rules:
   - apiGroups: [""]
     resources: ["persistentvolumeclaims"]
     verbs: ["get", "list", "watch", "delete"]
+#  # Uncomment when using --remove-provisioner-finalizer
+#  - apiGroups: [""]
+#    resources: ["persistentvolumes"]
+#    verbs: ["patch"]
   - apiGroups: [""]
     resources: ["nodes"]
     verbs: ["get", "list", "watch"]

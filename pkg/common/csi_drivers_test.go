@@ -190,6 +190,72 @@ func mustParse(t *testing.T, entries ...string) CSIDrivers {
 	return d
 }
 
+func TestIsPVEligibleForFinalizerRemoval(t *testing.T) {
+	localPV := &v1.PersistentVolume{Spec: v1.PersistentVolumeSpec{
+		PersistentVolumeSource: v1.PersistentVolumeSource{Local: &v1.LocalVolumeSource{}},
+		StorageClassName:       "sc",
+	}}
+
+	tests := []struct {
+		name                       string
+		pv                         *v1.PersistentVolume
+		removeProvisionerFinalizer []string
+		csiDrivers                 CSIDrivers
+		expected                   bool
+	}{
+		{
+			name:                       "CSI PV, driver in both lists",
+			pv:                         csiPV(awsDriver, "sc"),
+			removeProvisionerFinalizer: []string{awsDriver},
+			csiDrivers:                 mustParse(t, awsDriver),
+			expected:                   true,
+		},
+		{
+			name:                       "CSI PV, one of multiple drivers",
+			pv:                         csiPV(awsDriver, "sc"),
+			removeProvisionerFinalizer: []string{azureDriver, awsDriver},
+			csiDrivers:                 mustParse(t, azureDriver, awsDriver),
+			expected:                   true,
+		},
+		{
+			name:                       "CSI PV, driver only in csi drivers",
+			pv:                         csiPV(awsDriver, "sc"),
+			removeProvisionerFinalizer: []string{azureDriver},
+			csiDrivers:                 mustParse(t, azureDriver, awsDriver),
+			expected:                   false,
+		},
+		{
+			name:                       "CSI PV, driver only in removeProvisionerFinalizer",
+			pv:                         csiPV(awsDriver, "sc"),
+			removeProvisionerFinalizer: []string{awsDriver},
+			csiDrivers:                 mustParse(t, azureDriver),
+			expected:                   false,
+		},
+		{
+			name:                       "CSI PV with empty driver name",
+			pv:                         csiPV("", "sc"),
+			removeProvisionerFinalizer: []string{""},
+			csiDrivers:                 CSIDrivers{"": {{Kind: NodeRefAffinity, Key: v1.LabelHostname}}},
+			expected:                   false,
+		},
+		{
+			name:                       "local PV",
+			pv:                         localPV,
+			removeProvisionerFinalizer: []string{awsDriver},
+			csiDrivers:                 mustParse(t, awsDriver),
+			expected:                   false,
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			if got := IsPVEligibleForFinalizerRemoval(test.pv, test.removeProvisionerFinalizer, test.csiDrivers); got != test.expected {
+				t.Errorf("expected %t, got %t", test.expected, got)
+			}
+		})
+	}
+}
+
 func TestIsPVEligibleForNodeCleanup(t *testing.T) {
 	localPV := func(sc string) *v1.PersistentVolume {
 		return &v1.PersistentVolume{Spec: v1.PersistentVolumeSpec{

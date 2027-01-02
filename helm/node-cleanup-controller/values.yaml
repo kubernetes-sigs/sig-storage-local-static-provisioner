@@ -22,8 +22,16 @@ storageClassNames: []
 # its StorageClass and its driver are listed. See docs/node-cleanup-controller.md.
 csiDrivers: []
 
-# Duration to wait after a Node is deleted before deleting the PVCs bound to its
-# PVs, in case the Node comes back.
+# CSI drivers whose PVs get the provisioner deletion protection finalizer
+# (external-provisioner.volume.kubernetes.io/finalizer) removed
+# once they have been deleted for longer than pvcDeletionDelay and
+# their Node is still gone. The driver never gets a DeleteVolume call for them,
+# so only list drivers whose volumes are lost with their Node. Each driver
+# must also be listed in `csiDrivers`.
+removeProvisionerFinalizer: []
+
+# Duration to wait after a Node is deleted before deleting the PVCs bound to its PVs,
+# in case the Node comes back. Deleted PVs also wait this long before their finalizer is removed.
 pvcDeletionDelay: 60s
 
 # Duration to wait between tries to delete stale PVs.

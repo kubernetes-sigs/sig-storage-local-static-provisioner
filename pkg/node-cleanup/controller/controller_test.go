@@ -17,7 +17,6 @@ limitations under the License.
 package controller
 
 import (
-	"context"
 	"reflect"
 	"testing"
 	"time"
@@ -30,6 +29,7 @@ import (
 	"k8s.io/client-go/informers"
 	"k8s.io/client-go/kubernetes/fake"
 	core "k8s.io/client-go/testing"
+	"k8s.io/client-go/tools/record"
 	"k8s.io/klog/v2"
 
 	"sigs.k8s.io/sig-storage-local-static-provisioner/pkg/common"
@@ -53,12 +53,10 @@ const (
 )
 
 var (
-	alwaysReady        = func() bool { return true }
+	eventRecorder      = record.FakeRecorder{}
 	noResyncPeriodFunc = func() time.Duration { return 0 }
 	localSource        = v1.PersistentVolumeSource{Local: &v1.LocalVolumeSource{}}
-	remoteSource       = v1.PersistentVolumeSource{
-		CSI: &v1.CSIPersistentVolumeSource{},
-	}
+	remoteSource       = v1.PersistentVolumeSource{CSI: &v1.CSIPersistentVolumeSource{}}
 )
 
 func TestCleanupController(t *testing.T) {
@@ -380,12 +378,12 @@ func TestCleanupController(t *testing.T) {
 			}
 
 			// Create client with initial data
-			client := fake.NewSimpleClientset(test.initialObjects...)
+			client := fake.NewClientset(test.initialObjects...)
 
-			informers := informers.NewSharedInformerFactory(client, noResyncPeriodFunc())
-			pvInformer := informers.Core().V1().PersistentVolumes()
-			pvcInformer := informers.Core().V1().PersistentVolumeClaims()
-			nodeInformer := informers.Core().V1().Nodes()
+			factory := informers.NewSharedInformerFactory(client, noResyncPeriodFunc())
+			pvInformer := factory.Core().V1().PersistentVolumes()
+			pvcInformer := factory.Core().V1().PersistentVolumeClaims()
+			nodeInformer := factory.Core().V1().Nodes()
 
 			// Set delay for entryQueue. Delay only needed when the test
 			// adds back a deleted Node before the processing deadline.
@@ -401,7 +399,16 @@ func TestCleanupController(t *testing.T) {
 				t.Fatalf("invalid csiDrivers %v: %v", test.csiDrivers, err)
 			}
 
-			ctrl := NewCleanupController(client, pvInformer, pvcInformer, nodeInformer, test.storageClassNames, csiDrivers, queueDelay, time.Duration(0))
+			ctrl := NewCleanupController(
+				client,
+				pvInformer,
+				pvcInformer,
+				nodeInformer,
+				&eventRecorder,
+				test.storageClassNames,
+				csiDrivers,
+				queueDelay,
+				time.Duration(0))
 
 			// Populate the informers with initial objects so the controller can
 			// Get() and List() it.
@@ -436,7 +443,7 @@ func TestCleanupController(t *testing.T) {
 				}
 				if ctrl.pvQueue.Len() > 0 {
 					klog.V(5).Infof("Test %q: %d events queue, processing one", test.name, ctrl.pvQueue.Len())
-					ctrl.processNextWorkItem(context.TODO())
+					ctrl.processNextWorkItem(t.Context())
 				}
 				if ctrl.pvQueue.Len() > 0 {
 					// There is still some work in the queue, process it now

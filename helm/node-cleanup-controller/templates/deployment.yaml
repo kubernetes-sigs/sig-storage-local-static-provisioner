@@ -57,8 +57,11 @@ spec:
           {{- end }}
           args:
             - {{ printf "--storageclass-names=%s" (join "," .Values.storageClassNames) | quote }}
-{{- if .Values.csiDrivers }}
-            - {{ printf "--csi-drivers=%s" (join "," .Values.csiDrivers) | quote }}
+{{- with .Values.csiDrivers }}
+            - {{ printf "--csi-drivers=%s" (join "," .) | quote }}
+{{- end }}
+{{- with .Values.removeProvisionerFinalizer }}
+            - {{ printf "--remove-provisioner-finalizer=%s" (join "," .) | quote }}
 {{- end }}
             - {{ printf "--pvc-deletion-delay=%s" .Values.pvcDeletionDelay | quote }}
             - {{ printf "--stale-pv-discovery-interval=%s" .Values.stalePVDiscoveryInterval | quote }}
